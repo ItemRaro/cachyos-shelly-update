@@ -161,9 +161,34 @@ class TrayApp:
         self.menu.addSeparator()
         self.addMenuItem(f"Run {core.DISPLAY_NAME}", self.runUpdater)
         self.addMenuItem("Check for updates", self.runCheck)
+        self.addIntervalMenu()
         self.addMenuItem("Exit", self.app.quit)
 
+    def addIntervalMenu(self) -> None:
+        """Check interval submenu: one checkable entry per choice."""
+        submenu = self.menu.addMenu("Check interval")
+        current = core.timerIntervalHours()
+        for hours in core.TIMER_INTERVAL_CHOICES:
+            action = submenu.addAction(f"Every {hours}h")
+            if action is None:
+                continue
+            action.setCheckable(True)
+            action.setChecked(hours == current)
+            action.triggered.connect(lambda _checked=False, hours=hours: self.setInterval(hours))
+
     # ---------- actions ----------
+    def setInterval(self, hours: int) -> None:
+        """Save the interval through the CLI (same code as --interval)."""
+        try:
+            result = subprocess.run([updaterBinary(), "--interval", str(hours)],
+                                    capture_output=True, text=True, timeout=60)
+            failed = result.returncode != 0
+            message = (result.stderr or result.stdout).strip()
+        except (OSError, subprocess.SubprocessError) as error:
+            failed, message = True, str(error)
+        if failed:
+            self.tray.showMessage(core.DISPLAY_NAME, message or "Could not change the check interval.")
+
     def onActivated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
         if reason == QSystemTrayIcon.ActivationReason.Trigger:
             self.runUpdater()

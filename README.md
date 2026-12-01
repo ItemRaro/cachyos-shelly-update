@@ -8,7 +8,7 @@ An updater in the style of [cachy-update](https://github.com/CachyOS/cachy-updat
 
 - **`cachyos-shelly-update`** lists the updates grouped by source, asks, runs `shelly upgrade all` and then `appman -u`. Then it offers the cleanup (see [Cleanup](#cleanup)), shows pending `.pacnew` files and warns when the kernel changed.
 - **Modular**: you pick the sources it handles (repositories, AUR, Flatpak, AppImage, AppMan) when installing. Only those are checked, updated and cleaned; a source you left out is never touched, even if its tool is installed.
-- **Automatic checks**: a systemd timer runs `cachyos-shelly-update --check` 2 minutes after login and then every hour. A notification shows up when new updates appear. Checks never take pacman's database lock (see [No locks](#no-locks)), so they can't get in the way of pacman, Shelly or yay.
+- **Automatic checks**: a systemd timer runs `cachyos-shelly-update --check` 2 minutes after login and then every hour (or every 3, 6, 12 or 24 hours: tray menu > Check interval). A notification shows up when new updates appear. Checks never take pacman's database lock (see [No locks](#no-locks)), so they can't get in the way of pacman, Shelly or yay.
 - **Tray icon**: looks and behaves like cachy-update's: the same icons, following `TrayIconStyle`, `ColorblindMode` and `ShowTrayWhenRelevant` from `arch-update.conf`, and the same menu.
   - Left click opens the updater in your default terminal emulator (see [Terminal](#terminal)).
   - Right click shows the number of updates, one entry per source with its count (Packages, AUR, Flatpak, AppImage, AppMan; only sources with updates), the last and next check, and "Run CachyOS-Shelly-Update", "Check for updates" and "Exit".
@@ -35,11 +35,14 @@ AppMan has no "check only" command: `appman -u` downloads right away. To list Ap
 The tray opens the updater in the terminal emulator you use, found in this order:
 
 1. `CACHYOS_SHELLY_UPDATE_TERMINAL`, if set (e.g. `kitty --single-instance`)
-2. on KDE Plasma, the one picked in System Settings > Default Applications > Terminal emulator
+2. on KDE Plasma, the one picked in System Settings > Default Applications > Terminal emulator (`TerminalService` or `TerminalApplication` in your `kdeglobals`, else the distribution's default in `/etc/xdg/kdeglobals`)
 3. `xdg-terminal-exec`, the freedesktop default terminal launcher (GNOME, Hyprland and others)
-4. `$TERMINAL`
-5. `x-terminal-emulator`
-6. the first one installed of Konsole, Ghostty, kitty, Alacritty, foot, WezTerm, Ptyxis, Console, GNOME Terminal, Xfce Terminal and xterm
+4. the freedesktop `xdg-terminals.list` preference files, even when `xdg-terminal-exec` isn't installed
+5. `$TERMINAL`
+6. `x-terminal-emulator`
+7. the desktop's own terminal (Konsole on KDE, Ptyxis/Console/GNOME Terminal on GNOME, Xfce Terminal, ...)
+8. the terminal your distribution installed: the installed applications in the TerminalEmulator category, the lookup Plasma itself does when nothing is set (on CachyOS KDE without Konsole, that's its Alacritty)
+9. the first one installed of Konsole, Ghostty, kitty, Alacritty, foot, WezTerm, Ptyxis, Console, GNOME Terminal, Xfce Terminal and xterm
 
 ### No locks
 
@@ -108,16 +111,13 @@ Uninstalling always removes the virtualenv with everything else in `/opt/cachyos
 | `cachyos-shelly-update -y` | update without asking |
 | `cachyos-shelly-update -c` | silent check (the one the timer uses) |
 | `cachyos-shelly-update --tray` | start the tray icon |
+| `cachyos-shelly-update --interval [1\|3\|6\|12\|24]` | show or set the hours between automatic checks |
 | `--no-repo` `--no-aur` `--no-flatpak` `--no-appimage` `--no-appman` `--no-devel` | skip sources (on top of the installer's choice) |
 | `--no-cleanup` | don't offer the cleanup |
 
 To make options permanent, create `~/.config/cachyos-shelly-update/cachyos-shelly-update.conf` with one option per line. There is an example in `/opt/cachyos-shelly-update/cachyos-shelly-update.conf.example`.
 
-To change the check interval:
-
-```bash
-systemctl --user edit cachyos-shelly-update.timer
-```
+To change the check interval, use the tray menu (Check interval: every 1, 3, 6, 12 or 24 hours) or `cachyos-shelly-update --interval 6`. It is saved per user as a systemd drop-in, `~/.config/systemd/user/cachyos-shelly-update.timer.d/interval.conf`, kept across updates and removed on uninstall.
 
 ## Layout
 

@@ -3,6 +3,7 @@
 Standard library only, and cheap to import: the timer runs the CLI often.
 """
 
+import contextlib
 import os
 import re
 from collections.abc import Iterable
@@ -141,3 +142,49 @@ def currentTrayIcon(hasUpdates: bool) -> str:
     if hasUpdates:
         return f"cachy-update_updates-available-{iconStyle}{colorblindSuffix}"
     return f"cachy-update-{iconStyle}"
+
+
+# ---------- check interval ----------
+# The timer unit (installed for all users) checks every hour. A user picks
+# another interval from the tray menu or with --interval; it is stored as a
+# systemd drop-in in the user's own config, so it survives updates and needs
+# no root.
+TIMER_INTERVAL_CHOICES = (1, 3, 6, 12, 24)
+DEFAULT_TIMER_INTERVAL = 1
+TIMER_UNIT = f"{APP_NAME}.timer"
+TIMER_DROP_IN_FILE = CONFIG_HOME / "systemd" / "user" / f"{TIMER_UNIT}.d" / "interval.conf"
+TIMER_INTERVAL_PATTERN = re.compile(r"^\s*OnUnitActiveSec\s*=\s*(\d+)h\s*$")
+
+
+def timerIntervalHours() -> int:
+    """The check interval in hours (the drop-in's last value, else 1)."""
+    try:
+        lines = TIMER_DROP_IN_FILE.read_text().splitlines()
+    except OSError:
+        return DEFAULT_TIMER_INTERVAL
+    hours = DEFAULT_TIMER_INTERVAL
+    for line in lines:
+        match = TIMER_INTERVAL_PATTERN.match(line)
+        if match:
+            hours = int(match.group(1))
+    return hours
+
+
+def writeTimerInterval(hours: int) -> None:
+    """Save the interval as a drop-in (none for the default)."""
+    if hours not in TIMER_INTERVAL_CHOICES:
+        raise ValueError(f"interval must be one of {', '.join(map(str, TIMER_INTERVAL_CHOICES))} hours")
+    if hours == DEFAULT_TIMER_INTERVAL:
+        TIMER_DROP_IN_FILE.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            TIMER_DROP_IN_FILE.parent.rmdir()       # only when empty
+        return
+    TIMER_DROP_IN_FILE.parent.mkdir(parents=True, exist_ok=True)
+    temporaryFile = TIMER_DROP_IN_FILE.with_suffix(".tmp")
+    temporaryFile.write_text(
+        f"# Written by {APP_NAME} (tray menu \"Check interval\" or --interval).\n"
+        f"# Delete this file to go back to checking every {DEFAULT_TIMER_INTERVAL}h.\n"
+        "[Timer]\n"
+        "OnUnitActiveSec=\n"
+        f"OnUnitActiveSec={hours}h\n")
+    temporaryFile.replace(TIMER_DROP_IN_FILE)

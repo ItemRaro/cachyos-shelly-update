@@ -965,6 +965,11 @@ cmdUninstall() {
         [[ $path == "$PREFIX"/* ]] && continue      # goes with $PREFIX below
         if isOwnedPath "$path"; then asRoot rm -rf -- "${path%/}"; fi
     done
+    # The check interval picked in the tray (a drop-in in the user's config)
+    if [[ -n $TARGET_HOME ]]; then
+        asUser rm -f "$TARGET_HOME/.config/systemd/user/$APP_NAME.timer.d/interval.conf" 2>/dev/null || true
+        asUser rmdir "$TARGET_HOME/.config/systemd/user/$APP_NAME.timer.d" 2>/dev/null || true
+    fi
     asUser systemctl --user daemon-reload >/dev/null 2>&1 || true
     # Our timer and tray are gone: now cachy-update can come back. It needs
     # the record and the backup in $PREFIX, so it runs before $PREFIX is deleted.
