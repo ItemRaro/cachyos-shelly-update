@@ -9,6 +9,21 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-01
+
+### Added
+- Check interval in the tray menu: every 1, 3, 6, 12 or 24 hours (default
+  1 hour), also `cachyos-shelly-update --interval [hours]`. Saved per user as
+  a systemd drop-in for the timer and applied at once; uninstall removes it.
+
+### Fixed
+- The tray opens the distribution's default terminal. Plasma 6 saves the
+  Default Applications choice as `TerminalService` (a desktop id), which was
+  ignored; the distribution's `/etc/xdg/kdeglobals` and `xdg-terminals.list`
+  now count too; and with nothing set, the desktop's own terminal and then
+  the installed TerminalEmulator applications come before the fixed list (on
+  CachyOS KDE without Konsole it opened Ghostty instead of Alacritty).
+
 ## [2.3.0] - 2026-11-27
 
 ### Added
@@ -200,7 +215,8 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - PyQt6 tray icon using cachy-update's icons.
 - `install.sh` with install, update, uninstall and status.
 
-[Unreleased]: https://shiva.ddns.net/marcusvinicius/cachyos-shelly-update/-/compare/v2.3.0...main
+[Unreleased]: https://shiva.ddns.net/marcusvinicius/cachyos-shelly-update/-/compare/v2.4.0...main
+[2.4.0]: https://shiva.ddns.net/marcusvinicius/cachyos-shelly-update/-/compare/v2.3.0...v2.4.0
 [2.3.0]: https://shiva.ddns.net/marcusvinicius/cachyos-shelly-update/-/compare/v2.2.0...v2.3.0
 [2.2.0]: https://shiva.ddns.net/marcusvinicius/cachyos-shelly-update/-/compare/v2.1.0...v2.2.0
 [2.1.0]: https://shiva.ddns.net/marcusvinicius/cachyos-shelly-update/-/compare/v2.0.0...v2.1.0

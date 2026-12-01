@@ -97,7 +97,8 @@ print("      menu:", texts)
 check("menu starts with the total", texts[0] == "4 updates available")
 check("one entry per source with updates, count only, in order",
       [t for t in texts if t.endswith(")")] == ["Packages (1)", "AUR (2)", "AppMan (1)"])
-check("no submenus (no package lists)", not any(action.menu() for action in trayApp.menu.actions()))
+check("no package lists: the only submenu is the check interval",
+      [action.text() for action in trayApp.menu.actions() if action.menu()] == ["Check interval"])
 check("no entry for sources without updates",
       not any(t.startswith(("Flatpak", "AppImage")) for t in texts))
 # (Seconds may have passed since the state was written: PyQt6 takes a moment
@@ -106,7 +107,19 @@ check("last check in cachy-update's format",
       any(t.startswith("Last check 10m") and t.endswith(" ago") for t in texts))
 check("next check from the systemd timer", any(t.startswith("Next check in 59m") for t in texts))
 check("cachy-update's fixed actions, in order",
-      texts[-3:] == ["Run CachyOS-Shelly-Update", "Check for updates", "Exit"])
+      texts[-4:] == ["Run CachyOS-Shelly-Update", "Check for updates", "Check interval", "Exit"])
+
+
+def intervalActions(trayApp):
+    submenu = next(action.menu() for action in trayApp.menu.actions() if action.text() == "Check interval")
+    return submenu.actions()
+
+
+actions = intervalActions(trayApp)
+check("interval choices 1h/3h/6h/12h/24h",
+      [action.text() for action in actions] == ["Every 1h", "Every 3h", "Every 6h", "Every 12h", "Every 24h"])
+check("interval: 1h checked by default",
+      [action.text() for action in actions if action.isChecked()] == ["Every 1h"])
 
 # "Run" opens the updater in the desktop's default terminal (ghostty here,
 # even though alacritty is installed too)
@@ -119,6 +132,20 @@ launched = terminalLog.read_text().strip() if terminalLog.exists() else ""
 print("      launched:", launched)
 check("Run opens the KDE default terminal with the updater",
       launched == "ghostty -e /opt/cachyos-shelly-update/bin/cachyos-shelly-update --wait")
+
+# Picking an interval runs the real CLI (--interval), which writes the
+# systemd drop-in and restarts the timer (fake systemctl here)
+os.environ["CACHYOS_SHELLY_UPDATE_BIN"] = str(REPO_ROOT / "src" / "cachyos-shelly-update")
+next(action for action in intervalActions(trayApp) if action.text() == "Every 6h").trigger()
+dropIn = tempDir / "config/systemd/user/cachyos-shelly-update.timer.d/interval.conf"
+check("interval: the drop-in says 6h",
+      dropIn.exists() and "OnUnitActiveSec=6h" in dropIn.read_text())
+trayApp.buildMenu()
+check("interval: menu reopens with 6h checked",
+      [action.text() for action in intervalActions(trayApp) if action.isChecked()] == ["Every 6h"])
+next(action for action in intervalActions(trayApp) if action.text() == "Every 1h").trigger()
+check("interval: back to 1h removes the drop-in", not dropIn.exists())
+os.environ["CACHYOS_SHELLY_UPDATE_BIN"] = "/opt/cachyos-shelly-update/bin/cachyos-shelly-update"
 
 # Up to date: the icon, tooltip and menu follow the new state
 writeState({})

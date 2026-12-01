@@ -25,6 +25,9 @@ Usage:
   cachyos-shelly-update -l          only list what can be updated
   cachyos-shelly-update -y          update without asking (uses Shelly's -n)
   cachyos-shelly-update --tray      start the tray icon
+  cachyos-shelly-update --interval [1|3|6|12|24]
+                                    show or set how many hours apart the
+                                    automatic checks run (default 1)
   cachyos-shelly-update --no-cleanup
                                     don't offer the cleanup after the update
                                     (orphans, old cached packages, AppMan leftovers)
@@ -298,9 +301,43 @@ def startTray(selfPath: str, prefix: str, libDir: str) -> None:
     os.execve(trayPython, [trayPython, "-m", "shellyupdate.tray"], environment)
 
 
+def systemctlUser(*arguments: str) -> bool:
+    try:
+        return subprocess.run(["systemctl", "--user", *arguments], stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, timeout=30).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def intervalCommand(arguments: list[str]) -> int:
+    """--interval: show the check interval, or save a new one and restart
+    the timer so it applies now."""
+    choices = "|".join(map(str, core.TIMER_INTERVAL_CHOICES))
+    if not arguments:
+        print(f"{core.timerIntervalHours()}h")
+        return 0
+    value = arguments[0].strip().lower().removesuffix("h")
+    if len(arguments) > 1 or not value.isdigit() or int(value) not in core.TIMER_INTERVAL_CHOICES:
+        printError(f"Usage: {core.APP_NAME} --interval [{choices}]")
+        return 1
+    hours = int(value)
+    try:
+        core.writeTimerInterval(hours)
+    except OSError as error:
+        printError(f"Could not save the interval: {error}")
+        return 1
+    if not (systemctlUser("daemon-reload") and systemctlUser("restart", core.TIMER_UNIT)):
+        printWarning("Saved, but the timer could not be restarted; it applies at the next login.")
+        return 0
+    printInfo(f"Checking for updates every {hours}h")
+    return 0
+
+
 def main(selfPath: str, prefix: str, libDir: str, arguments: list[str]) -> int:
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(line_buffering=True)   # keep our lines in order with child output
+    if arguments[:1] == ["--interval"]:
+        return intervalCommand(arguments[1:])
     core.STATE_DIR.mkdir(parents=True, exist_ok=True)
     options = parseOptions(arguments, readVersion(prefix))
     pickedSources = core.readPickedSources(prefix)

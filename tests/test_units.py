@@ -3,6 +3,8 @@
     PYTHONPATH=src python -m unittest discover -s tests -p "test_*.py"
 """
 
+import contextlib
+import io
 import os
 import shutil
 import sys
@@ -379,7 +381,14 @@ class TerminalTests(unittest.TestCase):
     def setUp(self):
         self.binDir = Path(tempfile.mkdtemp(prefix="terminals.", dir=TEMP_ROOT))
         self.configHome = Path(tempfile.mkdtemp(prefix="config.", dir=TEMP_ROOT))
-        self.environment = mock.patch.dict(os.environ, {"PATH": str(self.binDir)}, clear=False)
+        # The system's own applications and /etc/xdg must not leak in
+        self.dataDir = Path(tempfile.mkdtemp(prefix="data.", dir=TEMP_ROOT))
+        self.systemConfigDir = Path(tempfile.mkdtemp(prefix="xdg.", dir=TEMP_ROOT))
+        (self.dataDir / "applications").mkdir()
+        self.environment = mock.patch.dict(os.environ, {
+            "PATH": str(self.binDir), "XDG_DATA_HOME": str(self.dataDir),
+            "XDG_DATA_DIRS": str(self.dataDir), "XDG_CONFIG_DIRS": str(self.systemConfigDir),
+        }, clear=False)
         self.environment.start()
         for variable in (terminal.OVERRIDE_VARIABLE, "TERMINAL", "XDG_CURRENT_DESKTOP"):
             os.environ.pop(variable, None)
@@ -438,6 +447,70 @@ class TerminalTests(unittest.TestCase):
         self.install("xterm", "kitty", "konsole")
         self.assertEqual(self.command()[0], "konsole")
 
+    def addApplication(self, desktopId, execLine, categories="System;TerminalEmulator;", extra=""):
+        (self.dataDir / "applications" / desktopId).write_text(
+            f"[Desktop Entry]\nType=Application\nName={desktopId}\nExec={execLine}\n"
+            f"Categories={categories}\n{extra}")
+
+    def testPlasma6TerminalService(self):
+        """Plasma 6 saves the choice as a desktop id, not a command."""
+        self.install("ghostty", "alacritty", "konsole")
+        self.addApplication("com.mitchellh.ghostty.desktop", "ghostty --gtk-single-instance=true %U")
+        os.environ["XDG_CURRENT_DESKTOP"] = "KDE"
+        (self.configHome / "kdeglobals").write_text(
+            "[General]\nTerminalService=com.mitchellh.ghostty.desktop\nTerminalApplication=alacritty\n")
+        self.assertEqual(self.command(),
+                         ["ghostty", "--gtk-single-instance=true", "-e", "updater", "--wait"])
+
+    def testDistributionKdeglobals(self):
+        """No user choice: the distribution's kdeglobals in /etc/xdg counts."""
+        self.install("kitty", "konsole")
+        os.environ["XDG_CURRENT_DESKTOP"] = "KDE"
+        (self.systemConfigDir / "kdeglobals").write_text("[General]\nTerminalApplication=kitty\n")
+        self.assertEqual(self.command()[0], "kitty")
+
+    def testUserKdeglobalsBeatsDistribution(self):
+        self.install("kitty", "foot")
+        self.setKdeTerminal("foot")
+        (self.systemConfigDir / "kdeglobals").write_text("[General]\nTerminalApplication=kitty\n")
+        self.assertEqual(self.command()[0], "foot")
+
+    def testXdgTerminalsListWithoutXdgTerminalExec(self):
+        self.install("foot", "alacritty")
+        self.addApplication("foot.desktop", "foot")
+        os.environ["XDG_CURRENT_DESKTOP"] = "Hyprland"
+        (self.configHome / "hyprland-xdg-terminals.list").write_text("# mine\nfoot.desktop\n")
+        os.environ["TERMINAL"] = "alacritty"
+        self.assertEqual(self.command()[0], "foot")
+
+    def testDesktopsOwnTerminalFirst(self):
+        self.install("ghostty", "konsole", "ptyxis")
+        os.environ["XDG_CURRENT_DESKTOP"] = "GNOME"
+        self.assertEqual(self.command()[0], "ptyxis")
+
+    def testKdeWithoutKonsoleUsesTheInstalledTerminalApplication(self):
+        """CachyOS KDE without Konsole: the distribution's installed terminal
+        application, not the first name of our fixed list (ghostty)."""
+        self.install("ghostty", "alacritty")
+        self.addApplication("Alacritty.desktop", "alacritty")
+        self.addApplication("com.mitchellh.ghostty.desktop", "ghostty")
+        self.addApplication("org.kde.dolphin.desktop", "dolphin %u", categories="System;FileManager;")
+        os.environ["XDG_CURRENT_DESKTOP"] = "KDE"
+        self.assertEqual(self.command(), ["alacritty", "-e", "updater", "--wait"])
+
+    def testInitialPreferenceRanksTerminalApplications(self):
+        self.install("ghostty", "alacritty")
+        self.addApplication("Alacritty.desktop", "alacritty")
+        self.addApplication("com.mitchellh.ghostty.desktop", "ghostty", extra="InitialPreference=5\n")
+        self.assertEqual(self.command()[0], "ghostty")
+
+    def testHiddenOrBrokenEntriesAreSkipped(self):
+        self.install("alacritty", "xterm")
+        self.addApplication("Alacritty.desktop", "alacritty", extra="Hidden=true\n")
+        self.addApplication("broken.desktop", "\"unterminated")
+        self.addApplication("xterm.desktop", "xterm")
+        self.assertEqual(self.command()[0], "xterm")    # alacritty is first in the fixed list
+
     def testExecuteArgumentsPerTerminal(self):
         cases = {"kitty": [], "foot": [], "wezterm": ["start", "--"], "gnome-terminal": ["--"],
                  "ptyxis": ["--"], "xfce4-terminal": ["-x"], "ghostty": ["-e"], "konsole": ["-e"]}
@@ -447,6 +520,75 @@ class TerminalTests(unittest.TestCase):
 
     def testNoTerminalAtAll(self):
         self.assertIsNone(self.command())
+
+
+class IntervalTests(unittest.TestCase):
+    """The check interval: a systemd drop-in in the user's config."""
+
+    def setUp(self):
+        self.directory = Path(tempfile.mkdtemp(prefix="interval.", dir=TEMP_ROOT))
+        self.dropIn = self.directory / "systemd/user/cachyos-shelly-update.timer.d/interval.conf"
+        self.binDir = self.directory / "bin"
+        self.binDir.mkdir()
+        self.log = self.directory / "systemctl.log"
+        fake = self.binDir / "systemctl"
+        fake.write_text(f'#!/bin/sh\necho "$*" >> {self.log}\nexit ${{FAKE_SYSTEMCTL_EXIT:-0}}\n')
+        fake.chmod(0o755)
+        self.stack = contextlib.ExitStack()
+        self.stack.enter_context(mock.patch("shellyupdate.core.TIMER_DROP_IN_FILE", self.dropIn))
+        self.stack.enter_context(
+            mock.patch.dict(os.environ, {"PATH": f"{self.binDir}:{os.environ['PATH']}"}))
+
+    def tearDown(self):
+        self.stack.close()
+
+    def run_(self, *arguments):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            exitCode = cli.intervalCommand(list(arguments))
+        return exitCode, output.getvalue()
+
+    def testDefaultIsOneHourWithoutDropIn(self):
+        self.assertEqual(core.timerIntervalHours(), 1)
+        self.assertEqual(self.run_(), (0, "1h\n"))
+
+    def testSetWritesDropInAndRestartsTheTimer(self):
+        exitCode, _ = self.run_("6")
+        self.assertEqual(exitCode, 0)
+        text = self.dropIn.read_text()
+        self.assertIn("[Timer]\nOnUnitActiveSec=\nOnUnitActiveSec=6h\n", text)
+        self.assertEqual(core.timerIntervalHours(), 6)
+        self.assertEqual(self.log.read_text().splitlines(),
+                         ["--user daemon-reload", "--user restart cachyos-shelly-update.timer"])
+
+    def testEveryChoiceRoundTrips(self):
+        for hours in core.TIMER_INTERVAL_CHOICES:
+            self.assertEqual(self.run_(f"{hours}h")[0], 0)
+            self.assertEqual(core.timerIntervalHours(), hours)
+
+    def testBackToDefaultRemovesTheDropIn(self):
+        self.run_("12")
+        self.run_("1")
+        self.assertFalse(self.dropIn.exists())
+        self.assertFalse(self.dropIn.parent.exists())
+
+    def testInvalidValuesAreRefusedAndChangeNothing(self):
+        self.run_("3")
+        for bad in (["2"], ["0"], ["abc"], ["-1"], ["3", "6"], ["48"]):
+            self.assertEqual(self.run_(*bad)[0], 1, bad)
+        self.assertEqual(core.timerIntervalHours(), 3)
+
+    def testTimerRestartFailureStillSaves(self):
+        with mock.patch.dict(os.environ, {"FAKE_SYSTEMCTL_EXIT": "1"}):
+            exitCode, output = self.run_("24")
+        self.assertEqual(exitCode, 0)
+        self.assertIn("next login", output)
+        self.assertEqual(core.timerIntervalHours(), 24)
+
+    def testHandEditedDropInLastValueWins(self):
+        self.dropIn.parent.mkdir(parents=True)
+        self.dropIn.write_text("[Timer]\nOnUnitActiveSec=\nOnUnitActiveSec=3h\nOnUnitActiveSec=12h\n")
+        self.assertEqual(core.timerIntervalHours(), 12)
 
 
 class LockTests(unittest.TestCase):

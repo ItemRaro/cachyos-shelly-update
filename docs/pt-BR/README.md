@@ -8,7 +8,7 @@ Atualizador no estilo do [cachy-update](https://github.com/CachyOS/cachy-update)
 
 - **`cachyos-shelly-update`** lista as atualizações separadas por origem, pergunta, roda `shelly upgrade all` e depois `appman -u`. Em seguida oferece a limpeza (veja [Limpeza](#limpeza)), mostra os `.pacnew` pendentes e avisa se o kernel mudou.
 - **Modular**: na instalação você escolhe as origens que ele cuida (repositórios, AUR, Flatpak, AppImage, AppMan). Só essas são verificadas, atualizadas e limpas; uma origem deixada de fora nunca é mexida, mesmo com a ferramenta instalada.
-- **Verificação automática**: um timer do systemd roda `cachyos-shelly-update --check` 2 min após o login e depois a cada hora. Quando surge atualização nova, aparece uma notificação. As verificações nunca pegam a trava do banco do pacman (veja [Sem travas](#sem-travas)), então não atrapalham o pacman, o Shelly ou o yay.
+- **Verificação automática**: um timer do systemd roda `cachyos-shelly-update --check` 2 min após o login e depois a cada hora (ou a cada 3, 6, 12 ou 24 horas: menu da bandeja > Check interval). Quando surge atualização nova, aparece uma notificação. As verificações nunca pegam a trava do banco do pacman (veja [Sem travas](#sem-travas)), então não atrapalham o pacman, o Shelly ou o yay.
 - **Bandeja**: tem a aparência e o comportamento da do cachy-update: os mesmos ícones, seguindo `TrayIconStyle`, `ColorblindMode` e `ShowTrayWhenRelevant` do `arch-update.conf`, e o mesmo menu.
   - Clique esquerdo abre o atualizador no seu emulador de terminal padrão (veja [Terminal](#terminal)).
   - Clique direito mostra o número de atualizações, uma entrada por origem com a contagem (Packages, AUR, Flatpak, AppImage, AppMan; só as que têm atualizações), a última e a próxima verificação, e "Run CachyOS-Shelly-Update", "Check for updates" e "Exit".
@@ -37,11 +37,14 @@ O AppMan não tem um comando "só verificar": o `appman -u` já baixa tudo. Para
 A bandeja abre o atualizador no emulador de terminal que você usa, procurado nesta ordem:
 
 1. `CACHYOS_SHELLY_UPDATE_TERMINAL`, se definido (ex.: `kitty --single-instance`)
-2. no KDE Plasma, o escolhido em Configurações do Sistema > Aplicativos padrão > Emulador de terminal
+2. no KDE Plasma, o escolhido em Configurações do Sistema > Aplicativos padrão > Emulador de terminal (`TerminalService` ou `TerminalApplication` no seu `kdeglobals`, senão o padrão da distribuição em `/etc/xdg/kdeglobals`)
 3. `xdg-terminal-exec`, o lançador de terminal padrão do freedesktop (GNOME, Hyprland e outros)
-4. `$TERMINAL`
-5. `x-terminal-emulator`
-6. o primeiro instalado entre Konsole, Ghostty, kitty, Alacritty, foot, WezTerm, Ptyxis, Console, GNOME Terminal, Xfce Terminal e xterm
+4. os arquivos de preferência `xdg-terminals.list` do freedesktop, mesmo sem o `xdg-terminal-exec` instalado
+5. `$TERMINAL`
+6. `x-terminal-emulator`
+7. o terminal do próprio ambiente (Konsole no KDE, Ptyxis/Console/GNOME Terminal no GNOME, Xfce Terminal, ...)
+8. o terminal que a distribuição instalou: os aplicativos instalados da categoria TerminalEmulator, a mesma busca que o próprio Plasma faz quando nada está configurado (no CachyOS KDE sem Konsole, o Alacritty dele)
+9. o primeiro instalado entre Konsole, Ghostty, kitty, Alacritty, foot, WezTerm, Ptyxis, Console, GNOME Terminal, Xfce Terminal e xterm
 
 ### Sem travas
 
@@ -110,16 +113,13 @@ A remoção sempre apaga o virtualenv junto com o resto de `/opt/cachyos-shelly-
 | `cachyos-shelly-update -y` | atualiza sem perguntar |
 | `cachyos-shelly-update -c` | verificação silenciosa (a que o timer usa) |
 | `cachyos-shelly-update --tray` | inicia o ícone da bandeja |
+| `cachyos-shelly-update --interval [1\|3\|6\|12\|24]` | mostra ou define as horas entre as verificações automáticas |
 | `--no-repo` `--no-aur` `--no-flatpak` `--no-appimage` `--no-appman` `--no-devel` | pulam origens (além da escolha do instalador) |
 | `--no-cleanup` | não oferece a limpeza |
 
 Para deixar opções fixas, crie `~/.config/cachyos-shelly-update/cachyos-shelly-update.conf` com uma opção por linha. Há um exemplo em `/opt/cachyos-shelly-update/cachyos-shelly-update.conf.example`.
 
-Para mudar o intervalo de verificação:
-
-```bash
-systemctl --user edit cachyos-shelly-update.timer
-```
+Para mudar o intervalo de verificação, use o menu da bandeja (Check interval: a cada 1, 3, 6, 12 ou 24 horas) ou `cachyos-shelly-update --interval 6`. Fica salvo por usuário como um drop-in do systemd, `~/.config/systemd/user/cachyos-shelly-update.timer.d/interval.conf`, é mantido nas atualizações e removido na desinstalação.
 
 ## Estrutura
 
