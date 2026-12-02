@@ -4,4 +4,4 @@ After=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/bin/cachyos-shelly-update --check
+ExecStart=/usr/local/bin/cachyos-shelly-update --check --skip-recent

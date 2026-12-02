@@ -9,6 +9,23 @@ e o projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ## [Unreleased]
 
+## [2.5.0] - 2026-12-02
+
+### Adicionado
+- A bandeja procura atualizações assim que abre (no login, ou quando é
+  aberta), e depois o timer segue o intervalo dele. Uma verificação que falha
+  é repetida a cada 30 segundos por até 10 minutos, para quando a rede ainda
+  não subiu. A execução do timer logo após o login (`--check --skip-recent`)
+  pula a verificação se a última tem menos de 10 minutos, para não repetir.
+
+### Corrigido
+- Uma verificação sem resposta (sem rede, espelho ou AUR fora do ar) era
+  salva como "sem atualizações", e a bandeja mostrava o sistema como
+  atualizado. Agora uma falha do `checkupdates`, da listagem do Shelly ou do
+  `flatpak remote-ls` mantém as últimas atualizações conhecidas daquela
+  origem, não muda o "Last check", diz qual origem falhou, e o `--check` sai
+  com 1.
+
 ## [2.4.0] - 2026-12-01
 
 ### Adicionado
@@ -226,7 +243,8 @@ e o projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 - Ícone de bandeja em PyQt6 com os ícones do cachy-update.
 - `install.sh` com install, update, uninstall e status.
 
-[Unreleased]: https://shiva.ddns.net/marcusvinicius/cachyos-shelly-update/-/compare/v2.4.0...main
+[Unreleased]: https://shiva.ddns.net/marcusvinicius/cachyos-shelly-update/-/compare/v2.5.0...main
+[2.5.0]: https://shiva.ddns.net/marcusvinicius/cachyos-shelly-update/-/compare/v2.4.0...v2.5.0
 [2.4.0]: https://shiva.ddns.net/marcusvinicius/cachyos-shelly-update/-/compare/v2.3.0...v2.4.0
 [2.3.0]: https://shiva.ddns.net/marcusvinicius/cachyos-shelly-update/-/compare/v2.2.0...v2.3.0
 [2.2.0]: https://shiva.ddns.net/marcusvinicius/cachyos-shelly-update/-/compare/v2.1.0...v2.2.0

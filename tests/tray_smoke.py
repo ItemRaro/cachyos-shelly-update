@@ -86,7 +86,35 @@ app = QApplication(sys.argv)
 tray.applyIconTheme()
 check("applyIconTheme uses KDE's theme when Qt has none", QIcon.themeName() == "Papirus-Dark")
 
+# The tray checks for updates as soon as it starts, and retries a check that
+# failed (no network right after login). The fake updater fails once.
+fakeUpdater = fakeBinDir / "fake-updater"
+checkLog = tempDir / "check.log"
+fakeUpdater.write_text(f'#!/bin/sh\necho "$*" >> "{checkLog}"\n'
+                       f'[ "$(wc -l < "{checkLog}")" -ge 2 ]\n')
+fakeUpdater.chmod(0o755)
+os.environ["CACHYOS_SHELLY_UPDATE_BIN"] = str(fakeUpdater)
+tray.STARTUP_CHECK_RETRY_MS = 200
+
+
+def startupChecks() -> list[str]:
+    return checkLog.read_text().splitlines() if checkLog.exists() else []
+
+
+def waitFor(condition, seconds: float) -> None:
+    deadline = time.monotonic() + seconds
+    while not condition() and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(0.02)
+
+
 trayApp = tray.TrayApp(app)
+waitFor(lambda: len(startupChecks()) >= 2, 10)
+check("startup: checks for updates right away", startupChecks()[:1] == ["--check"])
+check("startup: a failed check is tried again", startupChecks() == ["--check", "--check"])
+waitFor(lambda: False, 0.6)     # three retry intervals: a passed check isn't repeated
+check("startup: no more checks once one succeeds", len(startupChecks()) == 2)
+os.environ["CACHYOS_SHELLY_UPDATE_BIN"] = "/opt/cachyos-shelly-update/bin/cachyos-shelly-update"
 check("tooltip shows the total", "4 updates available" in trayApp.tray.toolTip())
 check("icon: updates available", trayApp.iconName(4) == "cachy-update_updates-available-blue")
 check("the tray is shown", trayApp.tray.isVisible())

@@ -8,7 +8,7 @@ Atualizador no estilo do [cachy-update](https://github.com/CachyOS/cachy-update)
 
 - **`cachyos-shelly-update`** lista as atualizações separadas por origem, pergunta, roda `shelly upgrade all` e depois `appman -u`. Em seguida oferece a limpeza (veja [Limpeza](#limpeza)), mostra os `.pacnew` pendentes e avisa se o kernel mudou.
 - **Modular**: na instalação você escolhe as origens que ele cuida (repositórios, AUR, Flatpak, AppImage, AppMan). Só essas são verificadas, atualizadas e limpas; uma origem deixada de fora nunca é mexida, mesmo com a ferramenta instalada.
-- **Verificação automática**: um timer do systemd roda `cachyos-shelly-update --check` 2 min após o login e depois a cada hora (ou a cada 3, 6, 12 ou 24 horas: menu da bandeja > Check interval). Quando surge atualização nova, aparece uma notificação. As verificações nunca pegam a trava do banco do pacman (veja [Sem travas](#sem-travas)), então não atrapalham o pacman, o Shelly ou o yay.
+- **Verificação automática**: a bandeja verifica assim que abre (no login, ou quando você a abre), tentando de novo por até 10 minutos enquanto a rede não sobe; depois um timer do systemd roda `cachyos-shelly-update --check` a cada hora (ou a cada 3, 6, 12 ou 24 horas: menu da bandeja > Check interval). Uma verificação sem resposta (sem rede, espelho ou AUR fora do ar) mantém as últimas atualizações conhecidas em vez de mostrar o sistema como atualizado. Quando surge atualização nova, aparece uma notificação. As verificações nunca pegam a trava do banco do pacman (veja [Sem travas](#sem-travas)), então não atrapalham o pacman, o Shelly ou o yay.
 - **Bandeja**: tem a aparência e o comportamento da do cachy-update: os mesmos ícones, seguindo `TrayIconStyle`, `ColorblindMode` e `ShowTrayWhenRelevant` do `arch-update.conf`, e o mesmo menu.
   - Clique esquerdo abre o atualizador no seu emulador de terminal padrão (veja [Terminal](#terminal)).
   - Clique direito mostra o número de atualizações, uma entrada por origem com a contagem (Packages, AUR, Flatpak, AppImage, AppMan; só as que têm atualizações), a última e a próxima verificação, e "Run CachyOS-Shelly-Update", "Check for updates" e "Exit".
@@ -111,7 +111,8 @@ A remoção sempre apaga o virtualenv junto com o resto de `/opt/cachyos-shelly-
 | `cachyos-shelly-update` | lista, pergunta e atualiza |
 | `cachyos-shelly-update -l` | só lista |
 | `cachyos-shelly-update -y` | atualiza sem perguntar |
-| `cachyos-shelly-update -c` | verificação silenciosa (a que o timer usa) |
+| `cachyos-shelly-update -c` | verificação silenciosa (a da bandeja; sai com 1 quando uma origem não pôde ser verificada) |
+| `cachyos-shelly-update -c --skip-recent` | a do timer: a mesma, pulada se a última verificação tem menos de 10 minutos |
 | `cachyos-shelly-update --tray` | inicia o ícone da bandeja |
 | `cachyos-shelly-update --interval [1\|3\|6\|12\|24]` | mostra ou define as horas entre as verificações automáticas |
 | `--no-repo` `--no-aur` `--no-flatpak` `--no-appimage` `--no-appman` `--no-devel` | pulam origens (além da escolha do instalador) |

@@ -22,6 +22,10 @@ Usage:
   cachyos-shelly-update             list the updates, ask, then apply them
   cachyos-shelly-update -c          background check (used by the timer):
                                     save the state, refresh the tray, notify
+  cachyos-shelly-update -c --skip-recent
+                                    the same, unless the last check is less
+                                    than 10 minutes old (the timer: the tray
+                                    already checks when it starts)
   cachyos-shelly-update -l          only list what can be updated
   cachyos-shelly-update -y          update without asking (uses Shelly's -n)
   cachyos-shelly-update --tray      start the tray icon
@@ -74,6 +78,7 @@ class Options:
         self.skipDevel = False
         self.skipCleanup = False        # --no-cleanup: no cleanup questions after the update
         self.waitAtExit = False         # --wait: keep the terminal open at the end (used by the tray)
+        self.skipRecent = False         # --skip-recent: no check if the last one is recent (the timer)
         self.enabledSources = set(core.SOURCE_KEYS)
 
     def apply(self, option: str, version: str) -> None:
@@ -91,6 +96,8 @@ class Options:
             self.skipCleanup = True
         elif option == "--wait":
             self.waitAtExit = True
+        elif option == "--skip-recent":
+            self.skipRecent = True
         elif option == "--appman":
             self.enabledSources.add("appman")   # 1.0 compatibility: now the default
         elif option.startswith("--no-") and option[5:] in core.SOURCE_KEYS:
@@ -157,17 +164,39 @@ def acquireLock(waitSeconds: float = 0) -> int | None:
         time.sleep(LOCK_RETRY_SECONDS)
 
 
-def updateState(options: Options) -> None:
-    """Check every enabled source and save the state files the tray reads."""
+def updateState(options: Options) -> list[str]:
+    """Check every enabled source and save the state files the tray reads.
+    A source whose check failed keeps its last known updates, and the time
+    of the last check only moves when every check got an answer. Returns
+    the titles of the sources that couldn't be checked."""
     results = sources.checkAll(options.enabledSources, options.skipDevel)
-    allLines = []
-    for key in core.SOURCE_KEYS:
-        lines = results[key] if key in options.enabledSources else []
+    allLines, failedTitles = [], []
+    for key, title in core.SOURCES:
+        lines = results.get(key) if key in options.enabledSources else []
+        if lines is None:
+            failedTitles.append(title)
+            lines = core.readLines(f"updates_{key}")
         core.writeStateFile(f"updates_{key}", "".join(f"{line}\n" for line in lines))
         allLines.extend(lines)
     core.writeStateFile("updates_all", "".join(f"{line}\n" for line in allLines))
-    core.writeStateFile("last_check", f"{int(time.time())}\n")
+    if not failedTitles:
+        core.writeStateFile("last_check", f"{int(time.time())}\n")
     core.writeStateFile("tray_icon", core.currentTrayIcon(bool(allLines)) + "\n")
+    return failedTitles
+
+
+def failedCheckText(failedTitles: list[str]) -> str:
+    return (f"Could not check {', '.join(failedTitles)} (no network?); "
+            "showing the last known updates for them.")
+
+
+def checkedRecently() -> bool:
+    """Whether the last complete check is younger than RECENT_CHECK_SECONDS."""
+    lastCheck = core.readLines("last_check")
+    try:
+        return bool(lastCheck) and 0 <= time.time() - int(lastCheck[0]) < core.RECENT_CHECK_SECONDS
+    except ValueError:
+        return False
 
 
 def markNotified() -> None:
@@ -364,6 +393,10 @@ def main(selfPath: str, prefix: str, libDir: str, arguments: list[str]) -> int:
     if "appman" in options.enabledSources and (appmanBin is None or sources.appmanAppsDir() is None):
         options.enabledSources.discard("appman")
 
+    # The timer's run right after the tray's own check has nothing to add
+    if options.mode == "check" and options.skipRecent and checkedRecently():
+        return 0
+
     # The timer skips a round if another run is busy; an interactive run waits
     lock = acquireLock(0 if options.mode == "check" else LOCK_WAIT_SECONDS)
     if lock is None:
@@ -374,14 +407,19 @@ def main(selfPath: str, prefix: str, libDir: str, arguments: list[str]) -> int:
 
     # ---------- check mode (timer) ----------
     if options.mode == "check":
-        updateState(options)
+        failedTitles = updateState(options)
         notifyIfChanged()
+        if failedTitles:
+            printError(failedCheckText(failedTitles))
+            return 1
         return 0
 
     # ---------- list / update modes ----------
     printInfo("Checking for updates...")
-    updateState(options)
+    failedTitles = updateState(options)
     markNotified()
+    if failedTitles:
+        printWarning(failedCheckText(failedTitles))
     showUpdateList(options)
 
     shellyUpdateCount = core.countUpdates(core.SHELLY_SOURCE_KEYS)

@@ -35,6 +35,12 @@ SHELLY_SOURCE_KEYS = ("repo", "aur", "flatpak", "appimage")
 # prefix. Missing (e.g. running from the repository) means all of them.
 PICKED_SOURCES_FILE_NAME = "sources"
 
+# --skip-recent (the timer): skip the check when the last complete one is
+# younger than this. The tray checks as soon as it starts, and the timer's
+# first run after login (OnStartupSec plus RandomizedDelaySec, up to 7 min)
+# would otherwise repeat that check minutes later.
+RECENT_CHECK_SECONDS = 10 * 60
+
 # Cleanup after the update, through Shelly ("shelly purify"): pacman's cache
 # keeps this many versions of each package. Shelly 3.2.0 added --aur-cache
 # and --disable-cache-clean, which the cleanup needs.

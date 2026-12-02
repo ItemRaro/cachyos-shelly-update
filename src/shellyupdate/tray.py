@@ -2,7 +2,8 @@
 tray: the same icons and the same menu, except that each source shows just
 its update count (no package lists).
 
-Reads the state written by `cachyos-shelly-update --check`. Needs PyQt6,
+Reads the state written by `cachyos-shelly-update --check`, and runs that
+check itself as soon as it starts. Needs PyQt6,
 which install.sh puts in a private virtualenv; started by
 `cachyos-shelly-update --tray`.
 """
@@ -17,7 +18,7 @@ import sys
 import time
 from collections.abc import Callable
 
-from PyQt6.QtCore import QFileSystemWatcher, QTimer
+from PyQt6.QtCore import QFileSystemWatcher, QProcess, QTimer
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
@@ -26,6 +27,11 @@ from . import core, terminal
 DEFAULT_ICON_THEME = "breeze"
 STATE_POLL_INTERVAL_MS = 60_000
 STATE_DEBOUNCE_MS = 500
+# The check when the tray starts: right after login the network may not be
+# up yet, so a failed check is retried every 30 s for up to 10 minutes
+# (later, the timer takes over)
+STARTUP_CHECK_RETRY_MS = 30_000
+STARTUP_CHECK_ATTEMPTS = 20
 
 
 def updaterBinary() -> str:
@@ -104,6 +110,16 @@ class TrayApp:
         self.pollTimer.start()
 
         self.refresh()
+
+        # Check for updates as soon as the tray starts (at login, or when the
+        # user opens it); the timer then keeps its own schedule
+        self.startupCheckAttempts = 0
+        self.startupCheckProcess: QProcess | None = None
+        self.startupRetryTimer = QTimer()
+        self.startupRetryTimer.setSingleShot(True)
+        self.startupRetryTimer.setInterval(STARTUP_CHECK_RETRY_MS)
+        self.startupRetryTimer.timeout.connect(self.startStartupCheck)
+        QTimer.singleShot(0, self.startStartupCheck)
 
     # ---------- state ----------
     def iconName(self, updateCount: int) -> str:
@@ -206,6 +222,27 @@ class TrayApp:
         """Like cachy-update: start a check; the icon follows when the state changes."""
         subprocess.Popen([updaterBinary(), "--check"], start_new_session=True,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def startStartupCheck(self) -> None:
+        """The check at startup. Unlike the menu's, it is watched: a check that
+        fails (no network yet) is tried again, STARTUP_CHECK_ATTEMPTS times."""
+        self.startupCheckAttempts += 1
+        process = QProcess()
+        process.setStandardOutputFile(QProcess.nullDevice())
+        process.setStandardErrorFile(QProcess.nullDevice())
+        process.finished.connect(self.onStartupCheckFinished)
+        process.errorOccurred.connect(self.onStartupCheckError)
+        self.startupCheckProcess = process
+        process.start(updaterBinary(), ["--check"])
+
+    def onStartupCheckError(self, error: QProcess.ProcessError) -> None:
+        if error == QProcess.ProcessError.FailedToStart:     # no "finished" follows
+            self.onStartupCheckFinished(1, QProcess.ExitStatus.NormalExit)
+
+    def onStartupCheckFinished(self, exitCode: int, exitStatus: QProcess.ExitStatus) -> None:
+        failed = exitCode != 0 or exitStatus != QProcess.ExitStatus.NormalExit
+        if failed and self.startupCheckAttempts < STARTUP_CHECK_ATTEMPTS:
+            self.startupRetryTimer.start()
 
 
 def main() -> None:
