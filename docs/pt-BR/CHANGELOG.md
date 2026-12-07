@@ -25,6 +25,12 @@ e o projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
   `flatpak remote-ls` mantém as últimas atualizações conhecidas daquela
   origem, não muda o "Last check", diz qual origem falhou, e o `--check` sai
   com 1.
+- Com um intervalo de verificação diferente de 1h (2.4.0), o timer nunca
+  mais verificava depois do login: a linha `OnUnitActiveSec=` vazia do
+  drop-in do intervalo apagava também o `OnStartupSec=` do timer, e o
+  `OnUnitActiveSec` sozinho espera uma execução que nunca acontecia. O
+  drop-in agora define `OnStartupSec=2min` de novo, e a bandeja reescreve um
+  drop-in da 2.4.0 ao iniciar (mesmo intervalo; o timer é reiniciado).
 
 ## [2.4.0] - 2026-12-01
 

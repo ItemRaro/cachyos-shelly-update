@@ -108,7 +108,16 @@ def waitFor(condition, seconds: float) -> None:
         time.sleep(0.02)
 
 
+# A 2.4.0 drop-in (no OnStartupSec) is written again when the tray starts
+oldDropIn = tempDir / "config/systemd/user/cachyos-shelly-update.timer.d/interval.conf"
+oldDropIn.parent.mkdir(parents=True, exist_ok=True)
+oldDropIn.write_text("[Timer]\nOnUnitActiveSec=\nOnUnitActiveSec=12h\n")
 trayApp = tray.TrayApp(app)
+check("startup: a 2.4.0 interval drop-in is repaired with the same interval",
+      startupChecks()[:1] == ["--interval 12"])
+checkLog.unlink()
+oldDropIn.unlink()
+oldDropIn.parent.rmdir()
 waitFor(lambda: len(startupChecks()) >= 2, 10)
 check("startup: checks for updates right away", startupChecks()[:1] == ["--check"])
 check("startup: a failed check is tried again", startupChecks() == ["--check", "--check"])

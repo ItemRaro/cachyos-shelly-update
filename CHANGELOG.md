@@ -24,6 +24,12 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `checkupdates`, Shelly listing or `flatpak remote-ls` keeps that source's
   last known updates, doesn't move "Last check", says which source failed,
   and `--check` exits with 1.
+- With a check interval other than 1h (2.4.0), the timer never checked
+  again after login: the interval drop-in's `OnUnitActiveSec=` reset line
+  also removed the timer's `OnStartupSec=`, and `OnUnitActiveSec` alone
+  waits for a run that never came. The drop-in now sets `OnStartupSec=2min`
+  again, and the tray rewrites a 2.4.0 drop-in when it starts (same
+  interval; the timer is restarted).
 
 ## [2.4.0] - 2026-12-01
 

@@ -111,6 +111,11 @@ class TrayApp:
 
         self.refresh()
 
+        # A 2.4.0 interval drop-in stopped the timer for good: write it again
+        # (through the CLI, which also reloads and restarts the timer)
+        if core.timerDropInNeedsRepair():
+            self.setInterval(core.timerIntervalHours())
+
         # Check for updates as soon as the tray starts (at login, or when the
         # user opens it); the timer then keeps its own schedule
         self.startupCheckAttempts = 0

@@ -668,7 +668,8 @@ class IntervalTests(unittest.TestCase):
         exitCode, _ = self.run_("6")
         self.assertEqual(exitCode, 0)
         text = self.dropIn.read_text()
-        self.assertIn("[Timer]\nOnUnitActiveSec=\nOnUnitActiveSec=6h\n", text)
+        self.assertIn("OnUnitActiveSec=\nOnStartupSec=2min\nOnUnitActiveSec=6h\n", text)
+        self.assertFalse(core.timerDropInNeedsRepair())
         self.assertEqual(core.timerIntervalHours(), 6)
         self.assertEqual(self.log.read_text().splitlines(),
                          ["--user daemon-reload", "--user restart cachyos-shelly-update.timer"])
@@ -696,6 +697,21 @@ class IntervalTests(unittest.TestCase):
         self.assertEqual(exitCode, 0)
         self.assertIn("next login", output)
         self.assertEqual(core.timerIntervalHours(), 24)
+
+    def testStartupDelayMatchesTheTimerUnit(self):
+        """The drop-in resets every time of the timer: the run after login
+        must come back with the unit's own value."""
+        unit = (Path(__file__).resolve().parent.parent / "data/cachyos-shelly-update.timer").read_text()
+        self.assertIn(f"\nOnStartupSec={core.TIMER_STARTUP_DELAY}\n", unit)
+
+    def testOldDropInNeedsRepair(self):
+        self.assertFalse(core.timerDropInNeedsRepair())     # no drop-in
+        self.dropIn.parent.mkdir(parents=True)
+        self.dropIn.write_text("[Timer]\nOnUnitActiveSec=\nOnUnitActiveSec=3h\n")   # 2.4.0
+        self.assertTrue(core.timerDropInNeedsRepair())
+        self.assertEqual(self.run_("3")[0], 0)
+        self.assertFalse(core.timerDropInNeedsRepair())
+        self.assertEqual(core.timerIntervalHours(), 3)
 
     def testHandEditedDropInLastValueWins(self):
         self.dropIn.parent.mkdir(parents=True)
