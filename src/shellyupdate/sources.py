@@ -9,6 +9,10 @@ the way of pacman, Shelly or an AUR helper:
     (Shelly's own "list-updates standard" syncs the real ones, which needs
     the lock, so it is never used)
   - AUR and AppImage: Shelly only reads the local package database
+
+A check that can't get an answer (no network yet, a mirror or the AUR
+down) raises CheckFailedError instead of reporting "no updates", so the
+caller keeps the last known state instead of showing the system as up to date.
 """
 
 import contextlib
@@ -43,25 +47,45 @@ APPMAN_LATEST_VERSION_PATTERN = re.compile(r"(^|[ \t)])version=")
 JsonItem = dict[str, Any]
 
 
+class CheckFailedError(Exception):
+    """A check got no answer: its result is unknown, not "no updates"."""
+
+
 def runQuiet(command: list[str], extraEnvironment: dict[str, str] | None = None) -> str:
     """stdout of a command, with stderr dropped and failures read as no output."""
-    environment = {**os.environ, **extraEnvironment} if extraEnvironment else None
     try:
-        return subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                              stdin=subprocess.DEVNULL, text=True, env=environment).stdout
-    except OSError:
+        return runChecked(command, extraEnvironment)
+    except CheckFailedError:
         return ""
 
 
-def shellyJson(*arguments: str) -> list[JsonItem]:
-    """The items of a "shelly ... --json" listing ([] on any failure).
-    Shelly's plain output is a formatted table with headers, borders and
-    "nothing to do" messages, so it is never parsed."""
+def runChecked(command: list[str], extraEnvironment: dict[str, str] | None = None,
+               successCodes: tuple[int, ...] = (0,)) -> str:
+    """stdout of a command (stderr dropped); CheckFailedError when it can't
+    run or exits with a code outside successCodes."""
+    environment = {**os.environ, **extraEnvironment} if extraEnvironment else None
     try:
-        items = json.loads(runQuiet(["shelly", *arguments, "--json"], {"LC_ALL": "C"}))
-    except ValueError:
-        return []
-    return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                stdin=subprocess.DEVNULL, text=True, env=environment)
+    except OSError as error:
+        raise CheckFailedError(f"{command[0]}: {error}") from error
+    if result.returncode not in successCodes:
+        raise CheckFailedError(f"{' '.join(command)} exited with {result.returncode}")
+    return result.stdout
+
+
+def shellyJson(*arguments: str) -> list[JsonItem]:
+    """The items of a "shelly ... --json" listing. Shelly's plain output is a
+    formatted table with headers, borders and "nothing to do" messages, so
+    it is never parsed: anything but a JSON list is a failed check."""
+    command = ["shelly", *arguments, "--json"]
+    try:
+        items = json.loads(runChecked(command, {"LC_ALL": "C"}))
+    except ValueError as error:
+        raise CheckFailedError(f"{' '.join(command)}: no JSON list in the output") from error
+    if not isinstance(items, list):
+        raise CheckFailedError(f"{' '.join(command)}: no JSON list in the output")
+    return [item for item in items if isinstance(item, dict)]
 
 
 def aurUpdateLines(items: list[JsonItem]) -> list[str]:
@@ -77,11 +101,12 @@ def appimageUpdateLines(items: list[JsonItem]) -> list[str]:
 
 def checkRepo() -> list[str]:
     """Like arch-update: checkupdates with a temporary database, no root and
-    no lock. pacman-contrib (checkupdates) is a dependency."""
+    no lock. pacman-contrib (checkupdates) is a dependency. It exits with 0
+    (updates), 2 (none) or 1 (the databases couldn't be synced)."""
     if not shutil.which("checkupdates"):
         return []
     with tempfile.TemporaryDirectory(prefix="cachyos-shelly-update-db.") as tempDb:
-        output = runQuiet(["checkupdates"], {"CHECKUPDATES_DB": tempDb})
+        output = runChecked(["checkupdates"], {"CHECKUPDATES_DB": tempDb}, successCodes=(0, 2))
     return [line for line in output.splitlines() if line.strip()]
 
 
@@ -97,7 +122,7 @@ def checkFlatpak() -> list[str]:
     if not shutil.which("flatpak"):
         return []
     runQuiet(["flatpak", "update", "--appstream"])
-    output = runQuiet(["flatpak", "remote-ls", "--updates", "--columns=name,version"])
+    output = runChecked(["flatpak", "remote-ls", "--updates", "--columns=name,version"])
     return [re.sub(r"\t+", " ", line) for line in output.splitlines() if line.strip()]
 
 
@@ -204,20 +229,27 @@ def checkAppman() -> list[str]:
 
 
 # ---------- all sources ----------
-def checkAll(enabledKeys: set[str], skipDevel: bool) -> dict[str, list[str]]:
-    """Run every enabled check in parallel and return {source key: update lines}.
+def checkAll(enabledKeys: set[str], skipDevel: bool) -> dict[str, list[str] | None]:
+    """Run every enabled check in parallel and return {source key: update
+    lines}, None for a check that failed (see CheckFailedError).
     Shelly is called from a single thread, one call after another."""
-    results: dict[str, list[str]] = {key: [] for key in ("repo", "aur", "flatpak", "appimage", "appman")}
+    results: dict[str, list[str] | None] = {key: [] for key in ("repo", "aur", "flatpak", "appimage", "appman")}
+
+    def runCheck(key: str, check: Callable[[], list[str]]) -> None:
+        try:
+            results[key] = check()
+        except CheckFailedError:
+            results[key] = None
 
     def runShellyChecks() -> None:
         if "aur" in enabledKeys:
-            results["aur"] = checkAur(skipDevel)
+            runCheck("aur", lambda: checkAur(skipDevel))
         if "appimage" in enabledKeys:
-            results["appimage"] = checkAppimage()
+            runCheck("appimage", checkAppimage)
 
     def runIndependentCheck(key: str, check: Callable[[], list[str]]) -> None:
         if key in enabledKeys:
-            results[key] = check()
+            runCheck(key, check)
 
     threads = [
         threading.Thread(target=runShellyChecks),

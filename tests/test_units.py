@@ -86,13 +86,13 @@ class ShellyOutputTests(unittest.TestCase):
     """Shelly's --json output (its plain output is a table, never parsed)."""
 
     def shellyPrints(self, output):
-        return mock.patch.object(sources, "runQuiet", return_value=output)
+        return mock.patch.object(sources, "runChecked", return_value=output)
 
     def testAurJson(self):
         output = '[{"Name":"foo-bin","Version":"1.0-1","NewVersion":"1.1-1","Url":"x"},{"Version":"9"}]'
-        with self.shellyPrints(output) as runQuiet:
+        with self.shellyPrints(output) as runChecked:
             self.assertEqual(sources.checkAur(skipDevel=True), ["foo-bin 1.0-1 -> 1.1-1"])
-        command = runQuiet.call_args.args[0]
+        command = runChecked.call_args.args[0]
         self.assertEqual(command, ["shelly", "list-updates", "aur", "--no-devel", "--json"])
 
     def testAppimageJsonOnlyCountsAvailableUpdates(self):
@@ -106,11 +106,43 @@ class ShellyOutputTests(unittest.TestCase):
             self.assertEqual(sources.checkAur(skipDevel=False), [])
 
     def testPlainTextOrGarbageIsNeverCounted(self):
-        """Regression: Shelly's table and messages were counted as updates."""
-        for output in ("No appimage updates available\n", "│ Name │ Installed │\n", "", "{}", "[1, 2]"):
+        """Regression: Shelly's table and messages were counted as updates.
+        Output that isn't a JSON list is a failed check, never "no updates"."""
+        for output in ("No appimage updates available\n", "│ Name │ Installed │\n", "", "{}"):
             with self.shellyPrints(output):
-                self.assertEqual(sources.checkAppimage(), [], output)
-                self.assertEqual(sources.checkAur(skipDevel=False), [], output)
+                with self.assertRaises(sources.CheckFailedError, msg=output):
+                    sources.checkAppimage()
+                with self.assertRaises(sources.CheckFailedError, msg=output):
+                    sources.checkAur(skipDevel=False)
+        with self.shellyPrints("[1, 2]"):
+            self.assertEqual(sources.checkAppimage(), [])
+            self.assertEqual(sources.checkAur(skipDevel=False), [])
+
+    def testFailedCommandsAreFailedChecks(self):
+        """Regression: with no network yet (right after login) a failed
+        check was saved as "no updates"."""
+        self.assertEqual(sources.runChecked(["sh", "-c", "echo ok"]), "ok\n")
+        self.assertEqual(sources.runChecked(["sh", "-c", "exit 2"], successCodes=(0, 2)), "")
+        with self.assertRaises(sources.CheckFailedError):
+            sources.runChecked(["sh", "-c", "echo partial; exit 1"])
+        with self.assertRaises(sources.CheckFailedError):
+            sources.runChecked(["/nonexistent/command"])
+        self.assertEqual(sources.runQuiet(["sh", "-c", "echo partial; exit 1"]), "")
+
+    def testCheckupdatesExitCodes(self):
+        """checkupdates: 0 = updates, 2 = none, 1 = the databases couldn't be synced."""
+        with tempfile.TemporaryDirectory() as binDir:
+            fake = Path(binDir) / "checkupdates"
+            path = f"{binDir}:{os.environ['PATH']}"
+            with mock.patch.dict(os.environ, {"PATH": path}):
+                fake.write_text("#!/bin/sh\necho 'foo 1 -> 2'\n")
+                fake.chmod(0o755)
+                self.assertEqual(sources.checkRepo(), ["foo 1 -> 2"])
+                fake.write_text("#!/bin/sh\nexit 2\n")
+                self.assertEqual(sources.checkRepo(), [])
+                fake.write_text("#!/bin/sh\necho '==> ERROR: Cannot fetch updates' >&2\nexit 1\n")
+                with self.assertRaises(sources.CheckFailedError):
+                    sources.checkRepo()
 
     def testRepositoriesNeverUseShelly(self):
         """Shelly's standard check syncs the real databases (pacman's lock)."""
@@ -223,6 +255,86 @@ class CheckAllTests(unittest.TestCase):
                                  checkAppman=recordCall("appman")):
             sources.checkAll({"aur", "flatpak"}, skipDevel=True)
         self.assertEqual(sorted(calls), ["aur", "flatpak"])
+
+    def testFailedCheckIsNoneAndTheOthersStillRun(self):
+        def failing(*_: object) -> list[str]:
+            raise sources.CheckFailedError("no network")
+
+        with mock.patch.multiple(sources, checkRepo=failing, checkAur=failing,
+                                 checkAppimage=lambda: ["app -> 2"], checkFlatpak=list,
+                                 checkAppman=lambda: ["x 1 -> 2"]):
+            results = sources.checkAll(set(core.SOURCE_KEYS), skipDevel=False)
+        self.assertEqual(results, {"repo": None, "aur": None, "appimage": ["app -> 2"],
+                                   "flatpak": [], "appman": ["x 1 -> 2"]})
+
+
+class UpdateStateTests(unittest.TestCase):
+    """A failed check keeps the last known state; --skip-recent (the timer)."""
+
+    def setUp(self):
+        core.STATE_DIR.mkdir(parents=True, exist_ok=True)
+        for path in core.STATE_DIR.iterdir():
+            path.unlink()
+        self.options = cli.Options()
+
+    def checkAllReturns(self, results):
+        full: dict[str, list[str] | None] = {key: [] for key in core.SOURCE_KEYS}
+        return mock.patch("shellyupdate.sources.checkAll", return_value={**full, **results})
+
+    def runMain(self, *arguments: str) -> int:
+        """cli.main in check mode, without the real lock (main keeps it until
+        the process exits, which would block the later tests)."""
+        with mock.patch("shellyupdate.cli.shutil.which", return_value="/usr/bin/x"), \
+                mock.patch("shellyupdate.sources.findAppman", return_value=None), \
+                mock.patch("shellyupdate.cli.acquireLock", return_value=os.open(os.devnull, os.O_RDONLY)) as lock:
+            exitCode = cli.main("/bin/x", str(TEMP_ROOT), str(TEMP_ROOT), list(arguments))
+        os.close(lock.return_value)
+        return exitCode
+
+    def testCompleteCheckWritesEverything(self):
+        with self.checkAllReturns({"repo": ["a 1 -> 2"], "aur": ["b 1 -> 2"]}):
+            self.assertEqual(cli.updateState(self.options), [])
+        self.assertEqual(core.readLines("updates_all"), ["a 1 -> 2", "b 1 -> 2"])
+        self.assertTrue(core.readLines("last_check"))
+        self.assertTrue(cli.checkedRecently())
+
+    def testFailedSourceKeepsItsLastKnownUpdates(self):
+        core.writeStateFile("updates_repo", "old 1 -> 2\n")
+        core.writeStateFile("updates_aur", "gone 1 -> 2\n")
+        core.writeStateFile("last_check", "1000\n")
+        with self.checkAllReturns({"repo": None, "aur": [], "flatpak": ["App 2.0"]}):
+            self.assertEqual(cli.updateState(self.options), ["Packages"])
+        self.assertEqual(core.readLines("updates_repo"), ["old 1 -> 2"])
+        self.assertEqual(core.readLines("updates_aur"), [])
+        self.assertEqual(core.readLines("updates_all"), ["old 1 -> 2", "App 2.0"])
+        self.assertEqual(core.readLines("last_check"), ["1000"], "an incomplete check moved the last check")
+        self.assertEqual(core.readLines("tray_icon"), [core.currentTrayIcon(True)])
+
+    def testCheckModeReportsTheFailure(self):
+        with self.checkAllReturns({"aur": None}), \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+            exitCode = self.runMain("--check", "--no-appman")
+        self.assertEqual(exitCode, 1)
+        self.assertIn("Could not check AUR", stderr.getvalue())
+
+    def testCheckedRecently(self):
+        self.assertFalse(cli.checkedRecently())
+        for age, expected in ((60, True), (core.RECENT_CHECK_SECONDS + 60, False), (-3600, False)):
+            core.writeStateFile("last_check", f"{int(time.time()) - age}\n")
+            self.assertEqual(cli.checkedRecently(), expected, age)
+        core.writeStateFile("last_check", "garbage\n")
+        self.assertFalse(cli.checkedRecently())
+
+    def testSkipRecentSkipsOnlyARecentCheck(self):
+        with self.checkAllReturns({}) as checkAll:
+            core.writeStateFile("last_check", f"{int(time.time()) - 60}\n")
+            self.assertEqual(self.runMain("-c", "--skip-recent"), 0)
+            checkAll.assert_not_called()
+            self.assertEqual(self.runMain("-c"), 0)
+            self.assertEqual(checkAll.call_count, 1, "a plain --check must always check")
+            core.writeStateFile("last_check", f"{int(time.time()) - core.RECENT_CHECK_SECONDS - 60}\n")
+            self.assertEqual(self.runMain("-c", "--skip-recent"), 0)
+            self.assertEqual(checkAll.call_count, 2)
 
 
 class OptionTests(unittest.TestCase):
@@ -556,7 +668,8 @@ class IntervalTests(unittest.TestCase):
         exitCode, _ = self.run_("6")
         self.assertEqual(exitCode, 0)
         text = self.dropIn.read_text()
-        self.assertIn("[Timer]\nOnUnitActiveSec=\nOnUnitActiveSec=6h\n", text)
+        self.assertIn("OnUnitActiveSec=\nOnStartupSec=2min\nOnUnitActiveSec=6h\n", text)
+        self.assertFalse(core.timerDropInNeedsRepair())
         self.assertEqual(core.timerIntervalHours(), 6)
         self.assertEqual(self.log.read_text().splitlines(),
                          ["--user daemon-reload", "--user restart cachyos-shelly-update.timer"])
@@ -584,6 +697,21 @@ class IntervalTests(unittest.TestCase):
         self.assertEqual(exitCode, 0)
         self.assertIn("next login", output)
         self.assertEqual(core.timerIntervalHours(), 24)
+
+    def testStartupDelayMatchesTheTimerUnit(self):
+        """The drop-in resets every time of the timer: the run after login
+        must come back with the unit's own value."""
+        unit = (Path(__file__).resolve().parent.parent / "data/cachyos-shelly-update.timer").read_text()
+        self.assertIn(f"\nOnStartupSec={core.TIMER_STARTUP_DELAY}\n", unit)
+
+    def testOldDropInNeedsRepair(self):
+        self.assertFalse(core.timerDropInNeedsRepair())     # no drop-in
+        self.dropIn.parent.mkdir(parents=True)
+        self.dropIn.write_text("[Timer]\nOnUnitActiveSec=\nOnUnitActiveSec=3h\n")   # 2.4.0
+        self.assertTrue(core.timerDropInNeedsRepair())
+        self.assertEqual(self.run_("3")[0], 0)
+        self.assertFalse(core.timerDropInNeedsRepair())
+        self.assertEqual(core.timerIntervalHours(), 3)
 
     def testHandEditedDropInLastValueWins(self):
         self.dropIn.parent.mkdir(parents=True)

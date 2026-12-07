@@ -9,6 +9,28 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.5.0] - 2026-12-02
+
+### Added
+- The tray checks for updates as soon as it starts (at login, or when it is
+  opened), then the timer keeps its interval. A failed check is retried every
+  30 seconds for up to 10 minutes, for when the network isn't up yet. The
+  timer's run right after login (`--check --skip-recent`) skips the check
+  when the last one is under 10 minutes old, so it isn't done twice.
+
+### Fixed
+- A check that got no answer (no network, a mirror or the AUR down) was saved
+  as "no updates", so the tray showed the system as up to date. Now a failed
+  `checkupdates`, Shelly listing or `flatpak remote-ls` keeps that source's
+  last known updates, doesn't move "Last check", says which source failed,
+  and `--check` exits with 1.
+- With a check interval other than 1h (2.4.0), the timer never checked
+  again after login: the interval drop-in's `OnUnitActiveSec=` reset line
+  also removed the timer's `OnStartupSec=`, and `OnUnitActiveSec` alone
+  waits for a run that never came. The drop-in now sets `OnStartupSec=2min`
+  again, and the tray rewrites a 2.4.0 drop-in when it starts (same
+  interval; the timer is restarted).
+
 ## [2.4.0] - 2026-12-01
 
 ### Added
@@ -215,7 +237,8 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - PyQt6 tray icon using cachy-update's icons.
 - `install.sh` with install, update, uninstall and status.
 
-[Unreleased]: https://shiva.ddns.net/marcusvinicius/cachyos-shelly-update/-/compare/v2.4.0...main
+[Unreleased]: https://shiva.ddns.net/marcusvinicius/cachyos-shelly-update/-/compare/v2.5.0...main
+[2.5.0]: https://shiva.ddns.net/marcusvinicius/cachyos-shelly-update/-/compare/v2.4.0...v2.5.0
 [2.4.0]: https://shiva.ddns.net/marcusvinicius/cachyos-shelly-update/-/compare/v2.3.0...v2.4.0
 [2.3.0]: https://shiva.ddns.net/marcusvinicius/cachyos-shelly-update/-/compare/v2.2.0...v2.3.0
 [2.2.0]: https://shiva.ddns.net/marcusvinicius/cachyos-shelly-update/-/compare/v2.1.0...v2.2.0

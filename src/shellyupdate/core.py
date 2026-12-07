@@ -35,6 +35,12 @@ SHELLY_SOURCE_KEYS = ("repo", "aur", "flatpak", "appimage")
 # prefix. Missing (e.g. running from the repository) means all of them.
 PICKED_SOURCES_FILE_NAME = "sources"
 
+# --skip-recent (the timer): skip the check when the last complete one is
+# younger than this. The tray checks as soon as it starts, and the timer's
+# first run after login (OnStartupSec plus RandomizedDelaySec, up to 7 min)
+# would otherwise repeat that check minutes later.
+RECENT_CHECK_SECONDS = 10 * 60
+
 # Cleanup after the update, through Shelly ("shelly purify"): pacman's cache
 # keeps this many versions of each package. Shelly 3.2.0 added --aur-cache
 # and --disable-cache-clean, which the cleanup needs.
@@ -154,6 +160,12 @@ DEFAULT_TIMER_INTERVAL = 1
 TIMER_UNIT = f"{APP_NAME}.timer"
 TIMER_DROP_IN_FILE = CONFIG_HOME / "systemd" / "user" / f"{TIMER_UNIT}.d" / "interval.conf"
 TIMER_INTERVAL_PATTERN = re.compile(r"^\s*OnUnitActiveSec\s*=\s*(\d+)h\s*$")
+# Must match OnStartupSec= in data/cachyos-shelly-update.timer. The drop-in
+# repeats it: an empty On*Sec= resets EVERY timer of the unit, not only
+# that setting, so without it the timer lost its run after login and, with
+# OnUnitActiveSec relative to a service that never ran, never fired again.
+TIMER_STARTUP_DELAY = "2min"
+TIMER_STARTUP_PATTERN = re.compile(r"^\s*OnStartupSec\s*=\s*\S")
 
 
 def timerIntervalHours() -> int:
@@ -168,6 +180,16 @@ def timerIntervalHours() -> int:
         if match:
             hours = int(match.group(1))
     return hours
+
+
+def timerDropInNeedsRepair() -> bool:
+    """A drop-in written by 2.4.0: it resets the timer's times without
+    setting OnStartupSec again, so the timer never fires after login."""
+    try:
+        lines = TIMER_DROP_IN_FILE.read_text().splitlines()
+    except OSError:
+        return False
+    return not any(TIMER_STARTUP_PATTERN.match(line) for line in lines)
 
 
 def writeTimerInterval(hours: int) -> None:
@@ -185,6 +207,9 @@ def writeTimerInterval(hours: int) -> None:
         f"# Written by {APP_NAME} (tray menu \"Check interval\" or --interval).\n"
         f"# Delete this file to go back to checking every {DEFAULT_TIMER_INTERVAL}h.\n"
         "[Timer]\n"
+        "# The empty line resets all of the timer's times, so the run after\n"
+        "# login is set again.\n"
         "OnUnitActiveSec=\n"
+        f"OnStartupSec={TIMER_STARTUP_DELAY}\n"
         f"OnUnitActiveSec={hours}h\n")
     temporaryFile.replace(TIMER_DROP_IN_FILE)

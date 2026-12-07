@@ -8,7 +8,7 @@ An updater in the style of [cachy-update](https://github.com/CachyOS/cachy-updat
 
 - **`cachyos-shelly-update`** lists the updates grouped by source, asks, runs `shelly upgrade all` and then `appman -u`. Then it offers the cleanup (see [Cleanup](#cleanup)), shows pending `.pacnew` files and warns when the kernel changed.
 - **Modular**: you pick the sources it handles (repositories, AUR, Flatpak, AppImage, AppMan) when installing. Only those are checked, updated and cleaned; a source you left out is never touched, even if its tool is installed.
-- **Automatic checks**: a systemd timer runs `cachyos-shelly-update --check` 2 minutes after login and then every hour (or every 3, 6, 12 or 24 hours: tray menu > Check interval). A notification shows up when new updates appear. Checks never take pacman's database lock (see [No locks](#no-locks)), so they can't get in the way of pacman, Shelly or yay.
+- **Automatic checks**: the tray checks as soon as it starts (at login, or when you open it), retrying for up to 10 minutes while the network isn't up yet; then a systemd timer runs `cachyos-shelly-update --check` every hour (or every 3, 6, 12 or 24 hours: tray menu > Check interval). A check that gets no answer (no network, a mirror or the AUR down) keeps the last known updates instead of showing the system as up to date. A notification shows up when new updates appear. Checks never take pacman's database lock (see [No locks](#no-locks)), so they can't get in the way of pacman, Shelly or yay.
 - **Tray icon**: looks and behaves like cachy-update's: the same icons, following `TrayIconStyle`, `ColorblindMode` and `ShowTrayWhenRelevant` from `arch-update.conf`, and the same menu.
   - Left click opens the updater in your default terminal emulator (see [Terminal](#terminal)).
   - Right click shows the number of updates, one entry per source with its count (Packages, AUR, Flatpak, AppImage, AppMan; only sources with updates), the last and next check, and "Run CachyOS-Shelly-Update", "Check for updates" and "Exit".
@@ -109,7 +109,8 @@ Uninstalling always removes the virtualenv with everything else in `/opt/cachyos
 | `cachyos-shelly-update` | list, ask and update |
 | `cachyos-shelly-update -l` | only list |
 | `cachyos-shelly-update -y` | update without asking |
-| `cachyos-shelly-update -c` | silent check (the one the timer uses) |
+| `cachyos-shelly-update -c` | silent check (the tray's; exits 1 when a source couldn't be checked) |
+| `cachyos-shelly-update -c --skip-recent` | the timer's: the same, skipped when the last check is under 10 minutes old |
 | `cachyos-shelly-update --tray` | start the tray icon |
 | `cachyos-shelly-update --interval [1\|3\|6\|12\|24]` | show or set the hours between automatic checks |
 | `--no-repo` `--no-aur` `--no-flatpak` `--no-appimage` `--no-appman` `--no-devel` | skip sources (on top of the installer's choice) |

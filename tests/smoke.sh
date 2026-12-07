@@ -59,6 +59,7 @@ PYEOF
 cat > "$TEMP_DIR/bin/checkupdates" <<'SHEOF'
 #!/bin/sh
 printf '%s' "${FAKE_STANDARD:-}"
+exit "${FAKE_CHECKUPDATES_RC:-0}"
 SHEOF
 chmod +x "$TEMP_DIR/bin/checkupdates"
 chmod +x "$TEMP_DIR/bin/shelly"
@@ -323,6 +324,33 @@ expectExit "-c with another instance running skips without error" 0 "$UPDATER" -
 CACHYOS_SHELLY_UPDATE_LOCK_TIMEOUT=1 expectExit "-l gives up after waiting for another instance" 1 "$UPDATER" -l --no-flatpak
 expectText "-l says it is waiting for the background check" "Waiting for the background check to finish"
 exec 9>&-
+
+# ---------- failed checks (no network yet) ----------
+# A check that gets no answer keeps the last known updates, doesn't move
+# last_check and fails the timer's run, so the tray tries again
+export FAKE_STANDARD=$'bar 2.0-1 -> 2.1-1\n' FAKE_AUR='' FAKE_APPIMAGE=''
+expectExit "failed check: a good check first" 0 "$UPDATER" -c --no-flatpak
+echo 1 > "$STATE_DIR/last_check"     # an old check, easy to compare
+lastCheckBefore=1
+FAKE_STANDARD='' FAKE_CHECKUPDATES_RC=1 expectExit "failed check: -c exits 1" 1 "$UPDATER" -c --no-flatpak
+expectText "failed check: says what couldn't be checked" "Could not check Packages"
+expectText "failed check: keeps the last known repository updates" "bar 2.0-1 -> 2.1-1" "$STATE_DIR/updates_all"
+if [[ $(cat "$STATE_DIR/last_check") == "$lastCheckBefore" ]]; then pass "failed check: last_check unchanged"
+else fail "failed check: last_check moved"; fi
+FAKE_STANDARD='' FAKE_CHECKUPDATES_RC=1 expectExit "failed check: -l still lists, with a warning" 0 "$UPDATER" -l --no-flatpak
+expectText "failed check: -l warns" "Could not check Packages"
+FAKE_STANDARD='' FAKE_CHECKUPDATES_RC=2 expectExit "checkupdates exit 2 (no updates) is a good check" 0 "$UPDATER" -c --no-flatpak
+expectNoText "no updates: the old repository update is gone" "bar 2.0-1" "$STATE_DIR/updates_all"
+
+# ---------- --skip-recent (the timer) ----------
+export FAKE_STANDARD=$'new 1.0-1 -> 1.1-1\n'
+expectExit "--skip-recent right after a check exits 0" 0 "$UPDATER" -c --skip-recent --no-flatpak
+expectNoText "--skip-recent right after a check doesn't check" "new 1.0-1" "$STATE_DIR/updates_all"
+echo $(( $(date +%s) - 3600 )) > "$STATE_DIR/last_check"
+expectExit "--skip-recent after an hour exits 0" 0 "$UPDATER" -c --skip-recent --no-flatpak
+expectText "--skip-recent after an hour checks" "new 1.0-1" "$STATE_DIR/updates_all"
+expectText "the timer's service skips recent checks" "--check --skip-recent" "$REPO_ROOT/data/cachyos-shelly-update.service"
+unset FAKE_STANDARD FAKE_AUR FAKE_APPIMAGE
 
 # ---------- install.sh (the interface only, nothing is installed) ----------
 expectExit "install.sh --help exits 0" 0 bash "$INSTALLER" --help
