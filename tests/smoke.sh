@@ -314,6 +314,43 @@ expectNoText "picked sources: no AUR section" ":: AUR"
 expectExit "picked sources: cleanup exits 0" 0 "$INSTALLED_DIR/bin/cachyos-shelly-update" < /dev/null
 expectNoText "picked sources: no AUR cache question without AUR" "AUR build cache"
 expectText "picked sources: purify for the repositories" "purify standard --orphans --cache=1" "$SHELLY_LOG"
+
+# Shelly 3.4.x's purify fails on --orphans when there are none: pacman
+# decides (fakes in their own bin dir, only for this part), and a failed
+# purify offers pacman itself (fake sudo runs the fake pacman)
+PACMAN_BIN="$TEMP_DIR/pacman-bin" PACMAN_LOG="$TEMP_DIR/pacman.log"
+mkdir -p "$PACMAN_BIN"
+cat > "$PACMAN_BIN/pacman" <<'SHEOF'
+#!/bin/sh
+if [ "$*" = "-Qdtq" ]; then
+  [ -n "${FAKE_ORPHANS:-}" ] || exit 1
+  printf '%s\n' $FAKE_ORPHANS
+  exit 0
+fi
+echo "pacman $*" >> "$PACMAN_LOG"
+SHEOF
+printf '#!/bin/sh\nexec "$@"\n' > "$PACMAN_BIN/sudo"
+chmod +x "$PACMAN_BIN/pacman" "$PACMAN_BIN/sudo"
+SAVED_PATH=$PATH
+export PATH="$PACMAN_BIN:$PATH" PACMAN_LOG
+rm -f "$SHELLY_LOG" "$PACMAN_LOG"
+expectExit "no orphans: cleanup exits 0" 0 "$UPDATER" --no-flatpak --no-aur --no-appman < /dev/null
+expectText "no orphans: purify without --orphans" "purify standard --cache=1" "$SHELLY_LOG"
+expectNoText "no orphans: --orphans left out" "--orphans" "$SHELLY_LOG"
+rm -f "$SHELLY_LOG"
+FAKE_ORPHANS="tlottie ttf-fira-sans" expectExit "orphans: cleanup exits 0" 0 "$UPDATER" --no-flatpak --no-aur --no-appman < /dev/null
+expectText "orphans: purify with --orphans" "purify standard --orphans --cache=1" "$SHELLY_LOG"
+if [[ ! -e $PACMAN_LOG ]]; then pass "purify worked: pacman not used"; else fail "pacman ran: $(cat "$PACMAN_LOG")"; fi
+FAKE_UPGRADE_RC=1 FAKE_ORPHANS="tlottie ttf-fira-sans" expectExit "purify failed, pacman fallback: exits 0" 0 \
+    "$UPDATER" --no-flatpak --no-aur --no-appman < <(printf '\n')
+expectText "purify failed: says so" "shelly purify standard failed."
+expectText "fallback removes the orphans with pacman" "pacman -Rns tlottie ttf-fira-sans" "$PACMAN_LOG"
+expectText "fallback cleans the cache with pacman -Scc" "pacman -Scc" "$PACMAN_LOG"
+rm -f "$PACMAN_LOG"
+FAKE_UPGRADE_RC=1 expectExit "purify failed, fallback declined: exits 0" 0 "$UPDATER" --no-flatpak --no-aur --no-appman < <(printf 'n\n')
+if [[ ! -e $PACMAN_LOG ]]; then pass "fallback declined: pacman not used"; else fail "pacman ran: $(cat "$PACMAN_LOG")"; fi
+export PATH=$SAVED_PATH
+rm -f "$SHELLY_LOG"
 unset FAKE_SHELLY_VERSION SHELLY_LOG_APPEND
 rm -f "$SHELLY_LOG"
 

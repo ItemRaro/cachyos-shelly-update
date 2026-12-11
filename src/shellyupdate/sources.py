@@ -59,6 +59,15 @@ def runQuiet(command: list[str], extraEnvironment: dict[str, str] | None = None)
         return ""
 
 
+def pacmanOrphans() -> list[str] | None:
+    """Orphan packages (`pacman -Qdtq`: exit 1 with no output = none), or
+    None when pacman can't tell (missing, or another error)."""
+    try:
+        return runChecked(["pacman", "-Qdtq"], successCodes=(0, 1)).split()
+    except CheckFailedError:
+        return None
+
+
 def runChecked(command: list[str], extraEnvironment: dict[str, str] | None = None,
                successCodes: tuple[int, ...] = (0,)) -> str:
     """stdout of a command (stderr dropped); CheckFailedError when it can't
