@@ -19,12 +19,12 @@ After the update (and also when there was nothing to update, like cachy-update),
 
 | Source | What runs | What it removes |
 |---|---|---|
-| Repositories, AUR | `shelly purify standard --orphans --cache=1` | orphan packages, old versions in pacman's cache (keeps 1 of each), corrupted downloads |
+| Repositories, AUR | `shelly purify standard --orphans --cache=1` (`--orphans` only when `pacman -Qdtq` lists some: Shelly fails on it otherwise) | orphan packages, old versions in pacman's cache (keeps 1 of each), corrupted downloads |
 | AUR | adds `--aur-cache`, **only if you say yes** (default no) | Shelly's AUR build cache: sources and builds, downloaded again on the next AUR update |
 | Flatpak | `shelly purify flatpak` | unused runtimes and extensions |
 | AppMan | `appman -c`, asked (default yes) | AppMan's cache, apps' cached files, launchers of removed apps, broken links in `~/.local/bin`, old modules |
 
-Shelly lists what it would remove and asks before removing anything. The upgrade's own cache step is turned off (`--disable-cache-clean`), so the cache is cleaned once, here. Needs Shelly 3.2.0 or newer. With `-y` nothing is removed: the commands are printed instead. `--no-cleanup` skips it.
+Shelly lists what it would remove and asks before removing anything. The upgrade's own cache step is turned off (`--disable-cache-clean`), so the cache is cleaned once, here. Needs Shelly 3.2.0 or newer. With `-y` nothing is removed: the commands are printed instead. `--no-cleanup` skips it. If Shelly's purify fails, the updater offers pacman instead (`sudo pacman -Rns <orphans>`, `sudo pacman -Scc`; both ask before removing).
 
 ### AppMan
 

@@ -9,6 +9,20 @@ e o projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ## [Unreleased]
 
+## [2.5.1] - 2026-12-11
+
+### Corrigido
+- A limpeza de pacotes órfãos e de pacotes antigos no cache falhava sempre
+  que não havia pacote órfão: o Shelly (3.4.x, ainda no código atual dele)
+  recebe `--orphans`, passa uma remoção vazia para a libalpm e para com
+  erro, depois da etapa do cache e antes de apagar as pastas de download
+  que o pacman deixa para trás. Agora o `--orphans` só vai quando o
+  `pacman -Qdtq` lista algum (ou quando o pacman não consegue dizer).
+- Se o `shelly purify standard` ainda falhar, o atualizador oferece limpar
+  com o próprio pacman (padrão sim): `sudo pacman -Rns <órfãos>` e `sudo
+  pacman -Scc`, que perguntam antes de remover qualquer coisa. Sem
+  terminal = não.
+
 ## [2.5.0] - 2026-12-02
 
 ### Adicionado
@@ -249,7 +263,8 @@ e o projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 - Ícone de bandeja em PyQt6 com os ícones do cachy-update.
 - `install.sh` com install, update, uninstall e status.
 
-[Unreleased]: https://shiva.ddns.net/marcusvinicius/cachyos-shelly-update/-/compare/v2.5.0...main
+[Unreleased]: https://shiva.ddns.net/marcusvinicius/cachyos-shelly-update/-/compare/v2.5.1...main
+[2.5.1]: https://shiva.ddns.net/marcusvinicius/cachyos-shelly-update/-/compare/v2.5.0...v2.5.1
 [2.5.0]: https://shiva.ddns.net/marcusvinicius/cachyos-shelly-update/-/compare/v2.4.0...v2.5.0
 [2.4.0]: https://shiva.ddns.net/marcusvinicius/cachyos-shelly-update/-/compare/v2.3.0...v2.4.0
 [2.3.0]: https://shiva.ddns.net/marcusvinicius/cachyos-shelly-update/-/compare/v2.2.0...v2.3.0

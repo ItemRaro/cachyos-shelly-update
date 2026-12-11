@@ -245,8 +245,15 @@ def shellyCanClean(version: tuple[int, int, int] | None) -> bool:
     return version is not None and version >= core.SHELLY_CLEANUP_VERSION
 
 
-def purifyStandardCommand(clearAurCache: bool) -> list[str]:
-    command = ["shelly", "purify", "standard", "--orphans", f"--cache={core.CACHE_VERSIONS_KEPT}"]
+def purifyStandardCommand(clearAurCache: bool, orphans: list[str] | None) -> list[str]:
+    """Shelly 3.4.x's purify fails when asked for orphans and there are none
+    (it hands libalpm an empty removal and stops with NoPackageFound, after
+    the cache step and before the stale download dirs), so --orphans only
+    goes in when pacman lists some, or when pacman can't tell (None)."""
+    command = ["shelly", "purify", "standard"]
+    if orphans is None or orphans:
+        command.append("--orphans")
+    command.append(f"--cache={core.CACHE_VERSIONS_KEPT}")
     return [*command, "--aur-cache"] if clearAurCache else command
 
 
@@ -254,7 +261,7 @@ def cleanupCommands(options: Options, appmanBin: str | None) -> list[list[str]]:
     """Every cleanup command for the picked sources (shown when it can't ask)."""
     commands = []
     if {"repo", "aur"} & options.enabledSources:
-        commands.append(purifyStandardCommand("aur" in options.enabledSources))
+        commands.append(purifyStandardCommand("aur" in options.enabledSources, sources.pacmanOrphans()))
     if "flatpak" in options.enabledSources:
         commands.append(["shelly", "purify", "flatpak"])
     if "appman" in options.enabledSources and appmanBin:
@@ -262,9 +269,24 @@ def cleanupCommands(options: Options, appmanBin: str | None) -> list[list[str]]:
     return commands
 
 
-def runCleanupStep(command: list[str], failure: str) -> None:
+def runCleanupStep(command: list[str], failure: str) -> bool:
     if subprocess.run(command).returncode != 0:
         printWarning(failure)
+        return False
+    return True
+
+
+def offerPacmanCleanup() -> None:
+    """The fallback when Shelly's purify fails: pacman itself, which asks
+    before removing anything (-Rns lists the orphans, -Scc asks about the
+    whole package cache and the unused sync dbs)."""
+    if not shutil.which("pacman") or not ask(
+            "Clean up with pacman instead (orphans: pacman -Rns, package cache: pacman -Scc)?", True):
+        return
+    orphans = sources.pacmanOrphans()   # read again: purify may have removed some
+    if orphans:
+        runCleanupStep(["sudo", "pacman", "-Rns", *orphans], "pacman -Rns failed.")
+    runCleanupStep(["sudo", "pacman", "-Scc"], "pacman -Scc failed.")
 
 
 def offerCleanup(options: Options, appmanBin: str | None) -> None:
@@ -296,7 +318,9 @@ def offerCleanup(options: Options, appmanBin: str | None) -> None:
             False)
         print("   Orphan packages and old cached packages "
               f"(keeping {core.CACHE_VERSIONS_KEPT} version of each):")
-        runCleanupStep(purifyStandardCommand(clearAurCache), "shelly purify standard failed.")
+        if not runCleanupStep(purifyStandardCommand(clearAurCache, sources.pacmanOrphans()),
+                              "shelly purify standard failed."):
+            offerPacmanCleanup()
     if "flatpak" in shellySources:
         print("   Unused Flatpak runtimes and extensions:")
         runCleanupStep(["shelly", "purify", "flatpak"], "shelly purify flatpak failed.")

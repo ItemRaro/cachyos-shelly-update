@@ -403,8 +403,13 @@ class CleanupTests(unittest.TestCase):
         self.ranCommands: list[list[str]] = []
         self.answers: list[str] = []
         self.prompts: list[str] = []
+        self.orphans: list[str] | None = None      # pacman can't tell
+        self.failing: set[str] = set()             # commands (joined) that exit 1
+        self.hasPacman = True
         patches = [
             mock.patch("shellyupdate.sources.runQuiet", side_effect=lambda command, *rest: self.version),
+            mock.patch("shellyupdate.sources.pacmanOrphans", side_effect=lambda: self.orphans),
+            mock.patch("shutil.which", side_effect=lambda name: f"/usr/bin/{name}" if self.hasPacman else None),
             mock.patch("subprocess.run", side_effect=self.fakeRun),
             mock.patch("builtins.input", side_effect=self.fakeInput),
             mock.patch("sys.stdout"),
@@ -415,7 +420,7 @@ class CleanupTests(unittest.TestCase):
 
     def fakeRun(self, command, *arguments, **keywords):
         self.ranCommands.append(command)
-        return mock.Mock(returncode=0)
+        return mock.Mock(returncode=1 if " ".join(command) in self.failing else 0)
 
     def fakeInput(self, prompt):
         self.prompts.append(prompt)
@@ -481,6 +486,50 @@ class CleanupTests(unittest.TestCase):
         self.answers = ["y"]
         self.cleanUp()
         self.assertEqual(self.ranCommands, [["/home/u/.local/bin/appman", "-c"]])
+
+    def testOrphansOnlyWhenPacmanListsSome(self):
+        # Shelly 3.4.x's purify fails on --orphans with no orphans
+        self.orphans = []
+        self.cleanUp("--no-aur", "--no-flatpak", "--no-appman")
+        self.assertEqual(self.ranCommands, [["shelly", "purify", "standard", "--cache=1"]])
+        self.ranCommands.clear()
+        self.orphans = ["tlottie"]
+        self.cleanUp("--no-aur", "--no-flatpak", "--no-appman")
+        self.assertEqual(self.ranCommands, [["shelly", "purify", "standard", "--orphans", "--cache=1"]])
+        self.orphans = []
+        self.assertEqual(cli.cleanupCommands(cli.parseOptions(["--no-flatpak"], "1.0"), None),
+                         [["shelly", "purify", "standard", "--cache=1", "--aur-cache"]])
+
+    def testPurifyFailureOffersPacman(self):
+        self.orphans = ["tlottie", "ttf-fira-sans"]
+        self.failing = {"shelly purify standard --orphans --cache=1"}
+        self.answers = [""]                 # pacman fallback: default (yes)
+        self.cleanUp("--no-aur", "--no-flatpak", "--no-appman")
+        self.assertEqual(self.ranCommands, [
+            ["shelly", "purify", "standard", "--orphans", "--cache=1"],
+            ["sudo", "pacman", "-Rns", "tlottie", "ttf-fira-sans"],
+            ["sudo", "pacman", "-Scc"],
+        ])
+        self.assertIn("pacman -Scc", self.prompts[-1])
+
+    def testPacmanFallbackDeclinedOrNoTerminal(self):
+        self.orphans = []
+        self.failing = {"shelly purify standard --cache=1"}
+        self.answers = ["n"]
+        self.cleanUp("--no-aur", "--no-flatpak", "--no-appman")
+        self.cleanUp("--no-aur", "--no-flatpak", "--no-appman")      # EOF = no
+        self.assertEqual(self.ranCommands, [["shelly", "purify", "standard", "--cache=1"]] * 2)
+        self.ranCommands.clear()
+        self.answers = ["y"]
+        self.cleanUp("--no-aur", "--no-flatpak", "--no-appman")
+        self.assertEqual(self.ranCommands[1:], [["sudo", "pacman", "-Scc"]], "no orphans: only the cache")
+
+    def testNoPacmanFallbackWhenPurifyWorks(self):
+        self.orphans = ["tlottie"]
+        self.answers = ["y"]
+        self.cleanUp("--no-aur", "--no-flatpak", "--no-appman")
+        self.assertEqual(self.prompts, [])
+        self.assertEqual(len(self.ranCommands), 1)
 
     def testCleanupCommandsForTheHint(self):
         options = cli.parseOptions(["--no-flatpak"], "1.0")
